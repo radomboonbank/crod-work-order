@@ -1,30 +1,39 @@
 # CROD Work Order
 
-ระบบขอทำงานกับศูนย์นนทบุรี ย้ายหน้าเว็บเดิมมาให้เผยแพร่บน GitHub Pages
+ระบบขอทำงานกับศูนย์นนทบุรีบน GitHub Pages
 
-## Firebase เดิม
+## การเข้าสู่ระบบและสิทธิ์
 
-- Project: `build-work-order-crod-radombon`
-- Collections: `tickets`, `users`, `logs` (schema เดิม)
-- บัญชีเดิมและข้อมูลเดิมอยู่ใน Firebase ไม่ได้สำรองไว้ใน repository
-- ไม่สร้างบัญชีเริ่มต้นหรือเปลี่ยน Security Rules โดยอัตโนมัติ
+- Firebase Project `build-work-order-crod-radombon` และฐานข้อมูล `(default)`
+- ผู้ใช้เข้าสู่ระบบด้วยบัญชี Google ที่ยืนยันแล้ว สิทธิ์ผูกกับ Firebase Authentication UID ใน `workOrderMembers/{uid}`
+- กฎใน `firestore.rules` ใช้บทบาท `admin`, `center`, และ `unit` กับใบรายการ ประวัติ และสิทธิ์สมาชิก
+- ใบรายการและประวัติเดิมอยู่ใน `tickets` และ `logs` ตามเดิม กฎใหม่ปิดการเข้าถึง `users` ซึ่งใช้เก็บรหัสผ่านเดิม
 
-## เผยแพร่
+## ย้ายเว็บจริงออกจาก Test Mode
 
-GitHub Settings → Pages → Deploy from a branch → main → / (root).
-ทุก commit บน main จะเผยแพร่อัตโนมัติ ใช้ relative asset paths รองรับ URL ใต้ชื่อ repository
+1. ตรวจสอบรายชื่อและบทบาทของผู้ใช้เดิมกับผู้ดูแลระบบ และยืนยันบัญชี Google ที่เจ้าของแต่ละบัญชีจะใช้ เก็บรายชื่อนี้นอก repository
+2. ใน Firebase Authentication เปิดผู้ให้บริการ Google และเพิ่มโดเมน GitHub Pages ของเว็บจริงใน Authorized domains
+3. ก่อนเตรียมสิทธิ์ในฐานข้อมูลจริง ให้จำกัดกฎ Test Mode เดิมไว้เฉพาะคอลเลกชัน `tickets`, `logs` และ `users` พร้อมวันหมดอายุเดิม เพื่อกันไคลเอนต์เข้าถึงหรือเขียน `workOrderMembers` ระหว่างเตรียมการ
+4. ให้สมาชิกเข้าสู่ Firebase Authentication ด้วย Google ผ่านหน้าเว็บรุ่นใหม่ในสภาพแวดล้อมเตรียมการ แล้วตรวจสอบอีเมลกับ UID ในหน้า Authentication ก่อนสร้างเอกสารใน `workOrderMembers` ผ่าน Firebase Console อย่างน้อยหนึ่งบัญชีต้องมีบทบาท `admin` เอกสารแต่ละรายการมี `username` (ชื่อเดิม), `name`, `role`, `createdMs` (เลขจำนวนเต็ม) และ `createdText` (ข้อความวันที่สร้าง)
+5. เมื่อเว็บใหม่และบัญชีพร้อม ให้เผยแพร่หน้าเว็บและกฎใหม่ในช่วงเดียวกัน โดยรันจากโฟลเดอร์ที่มี `firebase.json` หรือใช้แท็บ Rules ของฐานข้อมูล `(default)`
 
-ทดสอบในเครื่อง: `python -m http.server 8091` และเปิด http://localhost:8091
-ตรวจไวยากรณ์: `node --check app.js` และ `node --check firebase-config.js`
+   ```sh
+   firebase deploy --only firestore:rules --project build-work-order-crod-radombon
+   ```
 
-## ข้อจำกัดที่คงมาจากระบบเดิม
+6. ตรวจว่าผู้ไม่เข้าสู่ระบบและบัญชี Google ที่ยังไม่ได้รับสิทธิ์อ่านใบรายการไม่ได้ ตรวจการอ่านด้วยบัญชีทั้งสามบทบาท และตรวจการสร้าง แก้ไข อนุมัติ ปิดงาน และลบด้วยข้อมูลทดสอบของแต่ละบทบาท
+7. ผู้ดูแลระบบเพิ่ม แก้ไข และถอนสิทธิ์สมาชิกได้จากแท็บสมาชิก โดยใช้ UID ที่ตรงกับบัญชีใน Firebase Authentication
 
-ระบบเข้าสู่ระบบเดิมตรวจ username/password จาก Firestore และเก็บ password เป็น Base64 ซึ่งไม่ใช่การเข้ารหัสที่ปลอดภัย ส่วนการตรวจ role ในหน้าเว็บไม่ทดแทน Security Rules ฝั่งเซิร์ฟเวอร์ การย้าย hosting ครั้งนี้ไม่ได้เปลี่ยน Authentication หรือ Rules เพื่อหลีกเลี่ยงการทำให้บัญชีเดิมใช้งานไม่ได้ ควรย้ายไป Firebase Authentication และบังคับสิทธิ์ผ่าน Rules ในงานถัดไป
+## ตรวจในเครื่อง
 
-นำ Telegram Bot Token ออกจากซอร์สและปิดการแจ้งเตือน Telegram ของเว็บใหม่นี้แล้ว ต้องเพิกถอน token ที่เคยเปิดเผยในเว็บเก่าผ่าน BotFather และหากเปิดใช้งานใหม่ให้ส่งผ่าน backend ที่ตรวจ Firebase identity เท่านั้น ห้ามใส่ token ใน JavaScript หน้าเว็บ
+```sh
+node --check app.js
+node --check firebase-config.js
+python -m http.server 8091
+```
 
-ไม่นำทะเบียนพนักงานที่เคยฝังในซอร์สมาลง GitHub: กรอกรหัสและข้อมูลผู้ขอทำงานด้วยตนเองได้ตามเดิม รูปภาพหน้าเข้าสู่ระบบเก็บใน assets
+## การตั้งค่าจากระบบเดิม
 
-## ตรวจรับ
+การแจ้งเตือน Telegram ยังปิดอยู่ หากเคยเผยแพร่ Bot Token ให้เพิกถอนผ่าน BotFather และหากเปิดใช้งานใหม่ ให้เก็บ Token ไว้ใน backend ที่ตรวจ Firebase identity
 
-หน้าเข้าสู่ระบบ/asset paths/การอ่าน Firebase ตรวจได้โดยไม่แก้ข้อมูลจริง การสร้าง แก้ไข อนุมัติ ปิดงาน และจัดการสมาชิกต้องทดสอบด้วยบัญชีที่ได้รับสิทธิ์ในสภาพแวดล้อมทดสอบก่อนรับรองการใช้งานครบวงจร
+ผู้ขอทำงานกรอกรหัสและข้อมูลได้ด้วยตนเอง ทะเบียนพนักงานอยู่นอก repository และรูปหน้าเข้าสู่ระบบอยู่ใน `assets`

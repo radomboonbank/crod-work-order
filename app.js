@@ -62,6 +62,7 @@ const STATUS = {
 
 /* =============== State =============== */
 let db = null;
+let auth = null;
 let currentUser = null;   // {username,name,role,roleLabel,icon}
 let tickets = [];
 let unsubTickets = null;
@@ -100,68 +101,59 @@ function toast(msg){
 function busy(on){ $('loadingBar').classList.toggle('show',on); }
 function closeModal(id){ $(id).classList.remove('open'); }
 
-/* เข้ารหัสรหัสผ่านแบบย้อนกลับได้ (ไม่ใช่ SHA-256) เพื่อให้ admin เรียกดูรหัสผ่านจริงได้
-   หมายเหตุ: เพื่อความปลอดภัยสูงสุดควรใช้ hashing แบบทางเดียว แต่ระบบนี้ต้องการให้ admin
-   ดูรหัสผ่านสมาชิกได้ตามคำขอ จึงใช้การเข้ารหัสแบบย้อนกลับได้แทน */
-function encodePw(str){ return btoa(unescape(encodeURIComponent(str))); }
-function decodePw(enc){ try{ return decodeURIComponent(escape(atob(enc))); }catch(e){ return ''; } }
-
 /* =============== Firebase init =============== */
 async function initFirebase(){
-  const configured = firebaseConfig.apiKey && !firebaseConfig.apiKey.includes('ใส่ค่า');
-  if(!configured){
-    $('configWarn').style.display='block';
-    $('fbDot').classList.add('off');
-    $('fbStatusText').textContent='ยังไม่ได้ตั้งค่า firebaseConfig';
-    $('loginBtn').disabled = true;
-    return;
-  }
   try{
     firebase.initializeApp(firebaseConfig);
     db = firebase.firestore();
-    busy(true);
-    await db.collection('tickets').limit(1).get();
-    busy(false);
+    auth = firebase.auth();
+    await auth.setPersistence(firebase.auth.Auth.Persistence.NONE);
     $('fbDot').classList.add('on');
-    $('fbStatusText').textContent='เชื่อมต่อ Firebase สำเร็จ ✓';
+    $('fbStatusText').textContent = 'พร้อมเข้าสู่ระบบ';
+    $('loginBtn').disabled = false;
   }catch(err){
-    busy(false);
     console.error(err);
     $('fbDot').classList.add('off');
-    $('fbStatusText').textContent='เชื่อมต่อไม่สำเร็จ: '+err.message;
-    $('loginBtn').disabled = true;
+    $('fbStatusText').textContent = 'ตั้งค่า Firebase ไม่สำเร็จ';
   }
 }
 
 /* =============== Log =============== */
 function addLog(action, detail){
-  if(!db) return;
-  db.collection('logs').add({
+  if(!currentUser) return Promise.resolve();
+  const {uid, name, roleLabel} = currentUser;
+  return db.collection('logs').add({
+    actorUid: uid,
     tsMs: Date.now(),
     tsText: fmtTS(new Date()),
-    user: currentUser ? currentUser.name : '-',
-    role: currentUser ? currentUser.roleLabel : '-',
+    user: name,
+    role: roleLabel,
     action, detail,
-  }).catch(e=>console.error('log error',e));
+  }).catch(err=>console.error('log error',err));
 }
 
 /* =============== Login / Logout =============== */
 async function doLogin(){
-  const u = $('loginUser').value.trim();
-  const p = $('loginPass').value;
-  if(!db){ toast('⚠️ ยังไม่ได้เชื่อมต่อ Firebase'); return; }
-  if(!u || !p){ $('loginErr').style.display='block'; return; }
-  busy(true); $('loginBtn').disabled = true;
+  if(!auth || $('loginBtn').disabled) return;
+  const errorBox = $('loginErr');
+  errorBox.style.display = 'none';
+  busy(true);
+  $('loginBtn').disabled = true;
   try{
-    const doc = await db.collection('users').doc(u).get();
-    if(!doc.exists || decodePw(doc.data().pw) !== p){
-      $('loginErr').style.display='block';
+    const provider = new firebase.auth.GoogleAuthProvider();
+    provider.setCustomParameters({prompt: 'select_account'});
+    const {user} = await auth.signInWithPopup(provider);
+    const profile = await db.collection('workOrderMembers').doc(user.uid).get({source:'server'});
+    const member = profile.data();
+    const roleMeta = member && Object.hasOwn(ROLE_META, member.role) && ROLE_META[member.role];
+    if(!roleMeta){
+      await auth.signOut();
+      errorBox.textContent = `บัญชีนี้ยังไม่มีสิทธิ์ใช้งาน กรุณาแจ้งรหัสผู้ใช้ Firebase (UID) ให้ผู้ดูแลระบบ: ${user.uid}`;
+      errorBox.style.display = 'block';
       return;
     }
-    $('loginErr').style.display='none';
-    const d = doc.data();
-    currentUser = {username:d.username, name:d.name, role:d.role, roleLabel:ROLE_META[d.role].roleLabel, icon:ROLE_META[d.role].icon};
-    addLog('เข้าสู่ระบบ', `ผู้ใช้ ${d.username} เข้าสู่ระบบสำเร็จ`);
+    currentUser = {uid:user.uid, username:member.username, name:member.name, role:member.role, ...roleMeta};
+    addLog('เข้าสู่ระบบ', `ผู้ใช้ ${member.username} เข้าสู่ระบบสำเร็จ`);
     $('loginPage').style.display='none';
     $('appPage').style.display='block';
     $('uName').textContent = currentUser.name;
@@ -173,21 +165,39 @@ async function doLogin(){
     subscribeTickets();
     toast(`ยินดีต้อนรับ ${currentUser.name} ${currentUser.icon}`);
   }catch(err){
+    if(auth.currentUser) await auth.signOut();
     console.error(err);
-    toast('❌ เกิดข้อผิดพลาด: '+err.message);
+    errorBox.textContent = err.code === 'auth/popup-blocked'
+      ? 'กรุณาอนุญาตให้เบราว์เซอร์เปิดหน้าต่างเข้าสู่ระบบ Google'
+      : 'เข้าสู่ระบบไม่สำเร็จ กรุณาลองอีกครั้งหรือติดต่อผู้ดูแลระบบ';
+    errorBox.style.display = 'block';
   }finally{
-    busy(false); $('loginBtn').disabled = false;
+    busy(false);
+    $('loginBtn').disabled = false;
   }
 }
-function doLogout(){
-  addLog('ออกจากระบบ', `ผู้ใช้ ${currentUser.username} ออกจากระบบ`);
-  if(unsubTickets){ unsubTickets(); unsubTickets=null; }
+
+async function doLogout(){
+  if(!currentUser) return;
+  const audit = addLog('ออกจากระบบ', `ผู้ใช้ ${currentUser.username} ออกจากระบบ`);
   currentUser = null;
+  if(unsubTickets){ unsubTickets(); unsubTickets=null; }
+  tickets = [];
+  ['tbody', 'memberBody', 'logBody', 'dGrid', 'dTimeline', 'dCloseBox'].forEach(id=>$(id).replaceChildren());
+  document.querySelectorAll('.overlay.open').forEach(overlay=>overlay.classList.remove('open'));
   $('appPage').style.display='none';
   $('loginPage').style.display='flex';
-  $('loginUser').value=''; $('loginPass').value='';
+  $('loginBtn').disabled = true;
+  try{
+    await Promise.race([audit, new Promise(resolve=>setTimeout(resolve, 1500))]);
+    await auth.signOut();
+  }catch(err){
+    console.error(err);
+    toast('ออกจากระบบไม่สำเร็จ กรุณาปิดหน้านี้');
+  }finally{
+    $('loginBtn').disabled = false;
+  }
 }
-$('loginPass').addEventListener('keydown',e=>{ if(e.key==='Enter') doLogin(); });
 
 /* =============== Tabs =============== */
 function switchTab(v){
@@ -203,7 +213,7 @@ function switchTab(v){
 function subscribeTickets(){
   if(unsubTickets) unsubTickets();
   unsubTickets = db.collection('tickets').orderBy('createdMs','desc').onSnapshot(snap=>{
-    tickets = snap.docs.map(d=>({id:d.id, ...d.data()}));
+    tickets = snap.docs.map(d=>({...d.data(), id:d.id}));
     renderTable();
   }, err=>{
     console.error(err);
@@ -220,22 +230,27 @@ function renderTable(){
   $('countPill').textContent = `${list.length} รายการ`;
   $('emptyState').style.display = list.length ? 'none':'block';
   const perm = PERMS[currentUser.role];
+  const actionsByName = {openDetail, openEdit, openApprove, openClose, deleteTicket};
   list.forEach(t=>{
     const tr = document.createElement('tr');
+    if(!Object.hasOwn(STATUS, t.status)) return;
     tr.className = STATUS[t.status].cls;
-    let actions = `<button class="icon-btn" onclick="openDetail('${t.id}')">👁 ดู</button>`;
-    if(perm.edit && t.status<3) actions += `<button class="icon-btn" onclick="openEdit('${t.id}')">✏️ แก้ไข</button>`;
-    if(perm.approve && t.status===1) actions += `<button class="icon-btn approve" onclick="openApprove('${t.id}')">✔ อนุมัติ</button>`;
-    if(perm.close && t.status===2) actions += `<button class="icon-btn close-job" onclick="openClose('${t.id}')">✅ ปิดงาน</button>`;
-    if(perm.del) actions += `<button class="icon-btn danger" onclick="deleteTicket('${t.id}')">🗑 ลบ</button>`;
+    let actions = `<button class="icon-btn" data-action="openDetail">👁 ดู</button>`;
+    if(perm.edit && t.status<3) actions += `<button class="icon-btn" data-action="openEdit">✏️ แก้ไข</button>`;
+    if(perm.approve && t.status===1) actions += `<button class="icon-btn approve" data-action="openApprove">✔ อนุมัติ</button>`;
+    if(perm.close && t.status===2) actions += `<button class="icon-btn close-job" data-action="openClose">✅ ปิดงาน</button>`;
+    if(perm.del) actions += `<button class="icon-btn danger" data-action="deleteTicket">🗑 ลบ</button>`;
     tr.innerHTML = `
-      <td><span class="ticket-name" onclick="openDetail('${t.id}')">${esc(t.name)}</span></td>
+      <td><span class="ticket-name" data-action="openDetail">${esc(t.name)}</span></td>
       <td>${esc(t.createdDate)}<br><span style="color:var(--ink-soft);font-size:12px">${esc(t.createdTime)} น.</span></td>
       <td>${esc(t.fullname)}<br><span style="color:var(--ink-soft);font-size:12px">รหัส ${esc(t.emp)}</span></td>
       <td>${esc(t.sub)}</td>
       <td>${esc(t.off)}</td>
       <td><span class="badge ${STATUS[t.status].cls}">${STATUS[t.status].label}</span></td>
       <td><div class="row-actions">${actions}</div></td>`;
+    tr.querySelectorAll('[data-action]').forEach(el=>{
+      el.addEventListener('click', ()=>actionsByName[el.dataset.action](t.id));
+    });
     tb.appendChild(tr);
   });
 }
@@ -540,151 +555,112 @@ function openDetail(id){
     $('dCloseBox').innerHTML = `<div class="k">📗 ข้อมูลปิดงาน</div>
       ผลการทำงาน: ${esc(t.closeResult)}<br>ทำงานเสร็จจริง: ${esc(fmtLocalDT(t.closeFinish))}`;
   }else $('dCloseBox').style.display='none';
+  const history = Array.isArray(t.history) ? t.history.filter(entry=>entry && typeof entry.text === 'string') : [];
   $('dTimeline').innerHTML = '<div style="font-weight:700;font-size:13px;color:var(--ink-soft);margin-bottom:10px">ประวัติใบรายการ</div>' +
-    (t.history||[]).map(h=>`<div class="tl-item"><span class="tl-dot" style="background:${h.color}"></span><div><b>${esc(h.text)}</b><br><span style="color:var(--ink-soft);font-size:12px">${esc(h.ts)}</span></div></div>`).join('');
+    history.map(h=>`<div class="tl-item"><span class="tl-dot" style="background:${/^#[0-9a-f]{6}$/i.test(h.color) ? h.color : '#9D8CFF'}"></span><div><b>${esc(h.text)}</b><br><span style="color:var(--ink-soft);font-size:12px">${esc(h.ts)}</span></div></div>`).join('');
   $('detailOverlay').classList.add('open');
 }
 
 /* =============== Members (admin) =============== */
-let editingUsername = null; // null = adding new member, else = editing this username
+let editingUid = null;
 
 async function renderMembers(){
   busy(true);
   try{
-    const snap = await db.collection('users').orderBy('createdMs','asc').get();
-    const tb = $('memberBody'); tb.innerHTML='';
+    const actor = currentUser;
+    const snap = await db.collection('workOrderMembers').orderBy('createdMs','asc').get();
+    if(currentUser !== actor) return;
+    const tb = $('memberBody');
+    tb.replaceChildren();
     $('memberCount').textContent = `${snap.size} บัญชี`;
     snap.forEach(doc=>{
-      const u = doc.data();
-      const meta = ROLE_META[u.role] || {roleLabel:u.role, icon:'👤'};
-      const isSelf = currentUser && u.username===currentUser.username;
-      const realPw = esc(decodePw(u.pw||''));
+      const member = doc.data();
+      const meta = ROLE_META[member.role];
+      const isSelf = doc.id === currentUser.uid;
       const tr = document.createElement('tr');
       tr.innerHTML = `
-        <td style="font-weight:700">${esc(u.username)} ${isSelf?'<span style="font-size:11px;color:var(--ink-soft)">(คุณ)</span>':''}</td>
-        <td>${esc(u.name)}</td>
-        <td>
-          <div class="pw-cell">
-            <span class="pw-val" data-pw="${realPw}" data-shown="0">••••••</span>
-            <button class="pw-eye" onclick="togglePw(this)">👁 ดู</button>
-          </div>
-        </td>
-        <td><span class="badge role-${esc(u.role)}">${meta.icon} ${meta.roleLabel}</span></td>
-        <td style="font-size:12px;color:var(--ink-soft)">${esc(u.createdText||'-')}</td>
+        <td style="font-weight:700">${esc(member.username)}${isSelf ? ' (คุณ)' : ''}</td>
+        <td>${esc(member.name)}</td>
+        <td><span class="badge role-${esc(member.role)}">${meta.icon} ${meta.roleLabel}</span></td>
+        <td style="font-size:12px;color:var(--ink-soft)">${esc(member.createdText||'-')}</td>
         <td><div class="row-actions">
-          <button class="icon-btn" onclick="openEditMember('${esc(u.username)}')">✏️ แก้ไข</button>
-          ${isSelf?'':`<button class="icon-btn danger" onclick="deleteMember('${esc(u.username)}')">🗑 ลบ</button>`}
+          <button class="icon-btn">✏️ แก้ไข</button>
+          ${isSelf ? '' : '<button class="icon-btn danger">🗑 ลบสิทธิ์</button>'}
         </div></td>`;
+      const [edit, remove] = tr.querySelectorAll('button');
+      edit.addEventListener('click', ()=>openMemberForm(doc.id, member));
+      remove?.addEventListener('click', ()=>deleteMember(doc.id, member.username));
       tb.appendChild(tr);
     });
   }catch(err){ console.error(err); toast('❌ '+err.message); }
   finally{ busy(false); }
 }
-function togglePw(btn){
-  const span = btn.previousElementSibling;
-  const shown = span.dataset.shown === '1';
-  if(shown){
-    span.textContent = '••••••';
-    span.dataset.shown = '0';
-    btn.textContent = '👁 ดู';
-  }else{
-    span.textContent = span.dataset.pw || '(ว่าง)';
-    span.dataset.shown = '1';
-    btn.textContent = '🙈 ซ่อน';
-  }
-}
+
 function openAddMember(){
-  editingUsername = null;
-  ['m_user','m_pass','m_name'].forEach(id=>{$(id).value='';$(id).closest('.field').classList.remove('invalid');});
-  $('m_role').value='unit';
-  $('m_user').disabled = false;
-  $('memberTitle').textContent = 'เพิ่มสมาชิกใหม่';
-  $('memberSub').textContent = 'ข้อมูลจะถูกบันทึกในฐานข้อมูล Firebase';
+  openMemberForm(null, {username:'', name:'', role:'unit'});
+}
+
+function openMemberForm(uid, member){
+  editingUid = uid;
+  document.querySelectorAll('#memberOverlay .field').forEach(field=>field.classList.remove('invalid'));
+  $('m_uid').value = uid || '';
+  $('m_uid').disabled = uid !== null;
+  $('m_user').value = member.username;
+  $('m_name').value = member.name;
+  $('m_role').value = member.role;
+  $('m_role').disabled = uid === currentUser.uid;
+  $('memberTitle').textContent = uid ? 'แก้ไขสมาชิก' : 'เพิ่มสมาชิกใหม่';
+  $('memberSub').textContent = 'ตรวจสอบ UID กับบัญชี Google ของสมาชิกใน Firebase Authentication';
   $('memberOverlay').classList.add('open');
 }
-async function openEditMember(username){
-  busy(true);
-  try{
-    const doc = await db.collection('users').doc(username).get();
-    if(!doc.exists){ toast('❌ ไม่พบสมาชิกนี้'); return; }
-    const u = doc.data();
-    editingUsername = username;
-    document.querySelectorAll('#memberOverlay .field').forEach(f=>f.classList.remove('invalid'));
-    $('m_user').value = u.username;
-    $('m_user').disabled = false; // อนุญาตให้แก้ไข username ได้
-    $('m_pass').value = decodePw(u.pw||'');
-    $('m_name').value = u.name;
-    $('m_role').value = u.role;
-    $('memberTitle').textContent = `แก้ไขสมาชิก: ${u.username}`;
-    $('memberSub').textContent = 'แก้ไข Username ได้ — ระบบจะย้ายข้อมูลไปยัง Username ใหม่ให้อัตโนมัติ';
-    $('memberOverlay').classList.add('open');
-  }catch(err){ console.error(err); toast('❌ '+err.message); }
-  finally{ busy(false); }
-}
+
 async function saveMember(){
-  const u = $('m_user').value.trim().toLowerCase();
-  const p = $('m_pass').value;
-  const n = $('m_name').value.trim();
-  const r = $('m_role').value;
-  let ok = true;
-  $('m_user').closest('.field').classList.toggle('invalid', !/^[a-z0-9_.-]{3,}$/.test(u)); if(!/^[a-z0-9_.-]{3,}$/.test(u)) ok=false;
-  $('m_pass').closest('.field').classList.toggle('invalid', p.length<6); if(p.length<6) ok=false;
-  $('m_name').closest('.field').classList.toggle('invalid', !n); if(!n) ok=false;
-  if(!ok){ toast('⚠️ กรุณากรอกข้อมูลสมาชิกให้ถูกต้อง'); return; }
+  const uid = $('m_uid').value.trim();
+  const username = $('m_user').value.trim();
+  const name = $('m_name').value.trim();
+  const role = $('m_role').value;
+  const fields = [
+    ['m_uid', /^[a-zA-Z0-9_-]{1,128}$/.test(uid)],
+    ['m_user', username.length > 0 && username.length <= 128],
+    ['m_name', name.length > 0 && name.length <= 200],
+  ];
+  fields.forEach(([id,valid])=>$(id).closest('.field').classList.toggle('invalid', !valid));
+  if(fields.some(([,valid])=>!valid)) return;
+
+  const target = db.collection('workOrderMembers').doc(uid);
   busy(true);
+  $('memberSaveBtn').disabled = true;
   try{
-    if(editingUsername === null){
-      /* ------- เพิ่มสมาชิกใหม่ ------- */
-      const exists = await db.collection('users').doc(u).get();
-      if(exists.exists){
-        $('m_user').closest('.field').classList.add('invalid');
-        toast('⚠️ Username นี้มีอยู่แล้ว'); return;
-      }
-      await db.collection('users').doc(u).set({
-        username:u, pw: encodePw(p), name:n, role:r,
-        createdMs: Date.now(), createdText: fmtTS(new Date()),
+    if(editingUid === null){
+      await db.runTransaction(async transaction=>{
+        if((await transaction.get(target)).exists) throw new Error('UID นี้เป็นสมาชิกอยู่แล้ว');
+        transaction.set(target, {username, name, role, createdMs:Date.now(), createdText:fmtTS(new Date())});
       });
-      addLog('จัดการสมาชิก', `เพิ่มสมาชิก "${u}" (${ROLE_META[r].roleLabel})`);
-      toast('👥 เพิ่มสมาชิกเรียบร้อย');
-    }else if(editingUsername === u){
-      /* ------- แก้ไขข้อมูล (username เดิม) ------- */
-      await db.collection('users').doc(u).update({ pw: encodePw(p), name:n, role:r });
-      addLog('จัดการสมาชิก', `แก้ไขข้อมูลสมาชิก "${u}"`);
-      toast('✏️ บันทึกการแก้ไขแล้ว');
+      addLog('จัดการสมาชิก', `เพิ่มสมาชิก "${username}" (${ROLE_META[role].roleLabel})`);
     }else{
-      /* ------- แก้ไขพร้อมเปลี่ยน username: ย้าย document ------- */
-      const newDoc = await db.collection('users').doc(u).get();
-      if(newDoc.exists){
-        $('m_user').closest('.field').classList.add('invalid');
-        toast('⚠️ Username ใหม่นี้มีอยู่แล้ว'); return;
+      await target.update({username, name, role});
+      if(uid === currentUser.uid){
+        Object.assign(currentUser, {username, name});
+        $('uName').textContent = name;
       }
-      const oldDoc = await db.collection('users').doc(editingUsername).get();
-      const createdMs = oldDoc.exists ? oldDoc.data().createdMs : Date.now();
-      const createdText = oldDoc.exists ? oldDoc.data().createdText : fmtTS(new Date());
-      await db.collection('users').doc(u).set({
-        username:u, pw: encodePw(p), name:n, role:r, createdMs, createdText,
-      });
-      await db.collection('users').doc(editingUsername).delete();
-      addLog('จัดการสมาชิก', `เปลี่ยน Username จาก "${editingUsername}" เป็น "${u}"`);
-      toast('✏️ เปลี่ยน Username เรียบร้อย');
-      if(currentUser && currentUser.username === editingUsername){
-        currentUser.username = u; // sync ผู้ใช้ปัจจุบันถ้าแก้ไขบัญชีตัวเอง
-        $('uName').textContent = n;
-      }
+      addLog('จัดการสมาชิก', `แก้ไขข้อมูลสมาชิก "${username}"`);
     }
     closeModal('memberOverlay');
-    editingUsername = null;
     renderMembers();
   }catch(err){ console.error(err); toast('❌ '+err.message); }
-  finally{ busy(false); }
+  finally{
+    $('memberSaveBtn').disabled = false;
+    busy(false);
+  }
 }
-async function deleteMember(username){
-  if(!confirm(`ยืนยันลบสมาชิก "${username}" ?`)) return;
+
+async function deleteMember(uid, username){
+  if(!confirm(`ยืนยันยกเลิกสิทธิ์สมาชิก "${username}" ?`)) return;
   busy(true);
   try{
-    await db.collection('users').doc(username).delete();
-    addLog('จัดการสมาชิก', `ลบสมาชิก "${username}"`);
-    toast('🗑 ลบสมาชิกแล้ว');
+    await db.collection('workOrderMembers').doc(uid).delete();
+    addLog('จัดการสมาชิก', `ยกเลิกสิทธิ์สมาชิก "${username}"`);
+    toast('ยกเลิกสิทธิ์สมาชิกแล้ว');
     renderMembers();
   }catch(err){ console.error(err); toast('❌ '+err.message); }
   finally{ busy(false); }
@@ -694,7 +670,9 @@ async function deleteMember(username){
 async function renderLog(){
   busy(true);
   try{
+    const actor = currentUser;
     const snap = await db.collection('logs').orderBy('tsMs','desc').limit(300).get();
+    if(currentUser !== actor) return;
     const tb = $('logBody'); tb.innerHTML='';
     $('logCount').textContent = `${snap.size} รายการ (ล่าสุด 300)`;
     $('logEmpty').style.display = snap.size ? 'none':'block';
@@ -752,4 +730,3 @@ document.querySelectorAll('.overlay').forEach(ov=>{
 });
 
 initFirebase();
-

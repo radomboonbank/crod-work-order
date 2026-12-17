@@ -9,6 +9,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
 <!-- Firebase SDK (compat) -->
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <link rel="stylesheet" href="./styles.css?v=20261102-noto">
 </head>
@@ -25,16 +26,8 @@
     <h1>SF6Flow – SF6 Gas Management System</h1>
     <p class="login-sub">Zero Waste to Landfill SF6 by CROD</p>
 
-    <div class="login-err" id="loginErr">ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง</div>
-    <div class="field">
-      <label>ชื่อผู้ใช้ (Username)</label>
-      <input type="text" id="loginUser" placeholder="กรอกชื่อผู้ใช้" autocomplete="off">
-    </div>
-    <div class="field">
-      <label>รหัสผ่าน (Password)</label>
-      <input type="password" id="loginPass" placeholder="กรอกรหัสผ่าน">
-    </div>
-    <button class="btn btn-primary" id="loginBtn" onclick="doLogin()">🔑 เข้าสู่ระบบ</button>
+    <div class="login-err" id="loginErr" role="alert"></div>
+    <button type="button" class="btn btn-primary" id="loginBtn" onclick="doLogin()" disabled>เข้าสู่ระบบด้วย Google</button>
     <div class="demo-box demo-photo">
       <img src="assets/image-2.jpg" alt="ทีมงาน" />
     </div>
@@ -107,7 +100,7 @@
     <div class="table-wrap">
       <table>
         <thead>
-          <tr><th>Username</th><th>ชื่อที่แสดง</th><th>รหัสผ่าน</th><th>ประเภทผู้ใช้</th><th>สร้างเมื่อ</th><th>จัดการ</th></tr>
+          <tr><th>ชื่อผู้ใช้ในระบบเดิม</th><th>ชื่อที่แสดง</th><th>ประเภทผู้ใช้</th><th>สร้างเมื่อ</th><th>จัดการ</th></tr>
         </thead>
         <tbody id="memberBody"></tbody>
       </table>
@@ -276,14 +269,14 @@
     <h3 id="memberTitle">เพิ่มสมาชิกใหม่</h3>
     <p class="sub" id="memberSub">ข้อมูลจะถูกบันทึกในฐานข้อมูล Firebase</p>
     <div class="field">
-      <label>Username <span class="req">*</span></label>
-      <input id="m_user" placeholder="อังกฤษ/ตัวเลข 3 ตัวขึ้นไป" autocomplete="off">
-      <div class="err-msg">กรุณากรอก a-z, 0-9 อย่างน้อย 3 ตัว และต้องไม่ซ้ำ</div>
+      <label for="m_uid">รหัสผู้ใช้ Firebase (UID) <span class="req">*</span></label>
+      <input id="m_uid" autocomplete="off">
+      <div class="err-msg">กรุณากรอก UID ของบัญชี Google ที่ยืนยันแล้ว</div>
     </div>
     <div class="field">
-      <label>รหัสผ่าน <span class="req">*</span></label>
-      <input id="m_pass" type="text" placeholder="อย่างน้อย 6 ตัวอักษร" autocomplete="off">
-      <div class="err-msg">กรุณากรอกรหัสผ่านอย่างน้อย 6 ตัวอักษร</div>
+      <label for="m_user">ชื่อผู้ใช้ในระบบเดิม <span class="req">*</span></label>
+      <input id="m_user" autocomplete="off">
+      <div class="err-msg">กรุณากรอกชื่อผู้ใช้ในระบบ</div>
     </div>
     <div class="field">
       <label>ชื่อที่แสดง <span class="req">*</span></label>
@@ -293,14 +286,14 @@
     <div class="field">
       <label>ประเภทผู้ใช้ <span class="req">*</span></label>
       <select id="m_role">
-        <option value="unit">หน่วยงาน — สร้าง แก้ไข ปิดงาน</option>
+        <option value="unit">หน่วยงาน — สร้าง ปิดงาน</option>
         <option value="center">ศูนย์นนทบุรี — สร้าง แก้ไข อนุมัติ</option>
         <option value="admin">ผู้ดูแลระบบ — ทุกสิทธิ์ + ดู Log</option>
       </select>
     </div>
     <div class="actions">
       <button class="btn btn-soft" onclick="closeModal('memberOverlay')">ยกเลิก</button>
-      <button class="btn btn-primary" style="width:auto" onclick="saveMember()">💾 บันทึกสมาชิก</button>
+      <button class="btn btn-primary" style="width:auto" id="memberSaveBtn" onclick="saveMember()">💾 บันทึกสมาชิก</button>
     </div>
   </div>
 </div>
@@ -308,6 +301,6 @@
 <div class="toast" id="toast"></div>
 
 <script src="./firebase-config.js"></script>
-<script src="./app.js"></script>
+<script src="./app.js?v=20261217-auth"></script>
 </body>
 </html>
