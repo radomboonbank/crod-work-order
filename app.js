@@ -120,6 +120,7 @@ async function initFirebase(){
 
 /* =============== Log =============== */
 function addLog(action, detail){
+  if(!currentUser) return Promise.resolve();
   const {uid, name, roleLabel} = currentUser;
   return db.collection('logs').add({
     actorUid: uid,
@@ -190,6 +191,9 @@ async function doLogout(){
   try{
     await Promise.race([audit, new Promise(resolve=>setTimeout(resolve, 1500))]);
     await auth.signOut();
+  }catch(err){
+    console.error(err);
+    toast('ออกจากระบบไม่สำเร็จ กรุณาปิดหน้านี้');
   }finally{
     $('loginBtn').disabled = false;
   }
@@ -226,6 +230,7 @@ function renderTable(){
   $('countPill').textContent = `${list.length} รายการ`;
   $('emptyState').style.display = list.length ? 'none':'block';
   const perm = PERMS[currentUser.role];
+  const actionsByName = {openDetail, openEdit, openApprove, openClose, deleteTicket};
   list.forEach(t=>{
     const tr = document.createElement('tr');
     if(!Object.hasOwn(STATUS, t.status)) return;
@@ -243,7 +248,6 @@ function renderTable(){
       <td>${esc(t.off)}</td>
       <td><span class="badge ${STATUS[t.status].cls}">${STATUS[t.status].label}</span></td>
       <td><div class="row-actions">${actions}</div></td>`;
-    const actionsByName = {openDetail, openEdit, openApprove, openClose, deleteTicket};
     tr.querySelectorAll('[data-action]').forEach(el=>{
       el.addEventListener('click', ()=>actionsByName[el.dataset.action](t.id));
     });
@@ -551,8 +555,9 @@ function openDetail(id){
     $('dCloseBox').innerHTML = `<div class="k">📗 ข้อมูลปิดงาน</div>
       ผลการทำงาน: ${esc(t.closeResult)}<br>ทำงานเสร็จจริง: ${esc(fmtLocalDT(t.closeFinish))}`;
   }else $('dCloseBox').style.display='none';
+  const history = Array.isArray(t.history) ? t.history.filter(entry=>entry && typeof entry.text === 'string') : [];
   $('dTimeline').innerHTML = '<div style="font-weight:700;font-size:13px;color:var(--ink-soft);margin-bottom:10px">ประวัติใบรายการ</div>' +
-    (t.history||[]).map(h=>`<div class="tl-item"><span class="tl-dot" style="background:${/^#[0-9a-f]{6}$/i.test(h.color) ? h.color : '#9D8CFF'}"></span><div><b>${esc(h.text)}</b><br><span style="color:var(--ink-soft);font-size:12px">${esc(h.ts)}</span></div></div>`).join('');
+    history.map(h=>`<div class="tl-item"><span class="tl-dot" style="background:${/^#[0-9a-f]{6}$/i.test(h.color) ? h.color : '#9D8CFF'}"></span><div><b>${esc(h.text)}</b><br><span style="color:var(--ink-soft);font-size:12px">${esc(h.ts)}</span></div></div>`).join('');
   $('detailOverlay').classList.add('open');
 }
 
@@ -665,7 +670,9 @@ async function deleteMember(uid, username){
 async function renderLog(){
   busy(true);
   try{
+    const actor = currentUser;
     const snap = await db.collection('logs').orderBy('tsMs','desc').limit(300).get();
+    if(currentUser !== actor) return;
     const tb = $('logBody'); tb.innerHTML='';
     $('logCount').textContent = `${snap.size} รายการ (ล่าสุด 300)`;
     $('logEmpty').style.display = snap.size ? 'none':'block';
