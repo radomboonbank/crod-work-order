@@ -1,0 +1,136 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function googleUser() {
+      return request.auth != null && request.auth.token.email_verified == true
+        && request.auth.token.firebase.sign_in_provider == 'google.com';
+    }
+
+    function member() {
+      return get(/databases/$(database)/documents/workOrderMembers/$(request.auth.uid)).data;
+    }
+
+    function hasRole(roles) {
+      return googleUser() && member().role in roles;
+    }
+
+    function isAdmin() {
+      return hasRole(['admin']);
+    }
+
+    function validMember(data) {
+      return data.keys().hasOnly(['username', 'name', 'role', 'createdMs', 'createdText'])
+        && data.username is string && data.username.size() > 0 && data.username.size() <= 128
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 200
+        && data.role in ['admin', 'center', 'unit']
+        && data.createdMs is int && data.createdText is string;
+    }
+
+    match /workOrderMembers/{uid} {
+      allow get: if (googleUser() && request.auth.uid == uid) || isAdmin();
+      allow list: if isAdmin();
+      allow create: if isAdmin() && validMember(request.resource.data);
+      allow update: if isAdmin() && validMember(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['username', 'name', 'role'])
+        && (request.auth.uid != uid || request.resource.data.role == resource.data.role);
+      allow delete: if isAdmin() && request.auth.uid != uid;
+    }
+
+    function editFields() {
+      return ['name', 'emp', 'fullname', 'phone', 'dept', 'div', 'sect',
+        'sub', 'off', 'detail', 'eta', 'reason', 'history'];
+    }
+
+    function approvalFields() {
+      return ['status', 'approvedBy', 'approvedAt', 'approverName', 'operatorName'];
+    }
+
+    function closeFields() {
+      return ['status', 'closeResult', 'closeFinish', 'closedAt'];
+    }
+
+    function validTicket(data) {
+      return data.name is string && data.emp is string && data.emp.matches('^[0-9]{6}$')
+        && data.fullname is string && data.phone is string && data.phone.matches('^[0-9]{10}$')
+        && data.dept is string && data.div is string && data.sect is string
+        && data.sub is string && data.off is string && data.detail is string
+        && data.eta in ['unknown', '1h', '2h', '3h'] && data.reason is string
+        && data.history is list;
+    }
+
+    function canCreateTicket(data) {
+      return hasRole(['admin', 'center', 'unit']) && validTicket(data)
+        && data.keys().hasOnly(editFields().concat(approvalFields()).concat(closeFields())
+          .concat(['createdMs', 'createdDate', 'createdTime', 'createdBy']))
+        && data.createdBy == member().username && data.createdMs is int
+        && data.createdDate is string && data.createdTime is string && data.status == 1
+        && data.history.size() == 1 && validHistoryEntry(data.history[0])
+        && data.approvedBy == null && data.approvedAt == null
+        && data.approverName == null && data.operatorName == null
+        && data.closeResult == null && data.closeFinish == null && data.closedAt == null;
+    }
+
+    function validHistoryEntry(entry) {
+      return entry.keys().hasOnly(['ts', 'text', 'color'])
+        && entry.ts is string && entry.text is string && entry.color.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    function validHistoryUpdate(before, after) {
+      let previous = before.get('history', []);
+      let next = after.history;
+      return next == previous || (next.size() == previous.size() + 1
+        && validHistoryEntry(next[previous.size()])
+        && next == previous.concat([next[previous.size()]]));
+    }
+
+    function canEditOrApproveTicket(before, after, changed) {
+      return hasRole(['admin', 'center']) && validTicket(after)
+        && validHistoryUpdate(before, after)
+        && ((before.status in [1, 2] && after.status == before.status && changed.hasOnly(editFields()))
+          || (before.status == 1 && after.status == 2
+            && changed.hasOnly(editFields().concat(approvalFields()))
+            && after.approvedBy == member().name && after.approvedAt is string
+            && after.approverName is string && after.approverName.size() > 0
+            && after.operatorName is string && after.operatorName.size() > 0));
+    }
+
+    function canCloseTicket(before, after, changed) {
+      return hasRole(['admin', 'unit']) && before.status == 2 && after.status == 3
+        && changed.hasOnly(closeFields().concat(['history']))
+        && after.closeResult is string && after.closeResult.size() > 0
+        && after.closeFinish is string && after.closeFinish.size() > 0
+        && after.closedAt is string && after.history is list && validHistoryUpdate(before, after);
+    }
+
+    match /tickets/{ticketId} {
+      allow read: if hasRole(['admin', 'center', 'unit']);
+      allow create: if canCreateTicket(request.resource.data);
+      allow update: if canEditOrApproveTicket(resource.data, request.resource.data,
+          request.resource.data.diff(resource.data).affectedKeys())
+        || canCloseTicket(resource.data, request.resource.data,
+          request.resource.data.diff(resource.data).affectedKeys());
+      allow delete: if isAdmin();
+    }
+
+    match /logs/{logId} {
+      allow read: if isAdmin();
+      allow create: if hasRole(['admin', 'center', 'unit'])
+        && request.resource.data.keys().hasOnly(['actorUid', 'tsMs', 'tsText', 'user', 'role', 'action', 'detail'])
+        && request.resource.data.actorUid == request.auth.uid
+        && request.resource.data.user == member().name
+        && request.resource.data.role == {
+          'admin': 'ผู้ดูแลระบบ', 'center': 'ศูนย์นนทบุรี', 'unit': 'หน่วยงาน'
+        }[member().role]
+        && request.resource.data.tsMs is int && request.resource.data.tsText is string
+        && validLogAction(request.resource.data.action)
+        && request.resource.data.detail is string;
+    }
+
+    function validLogAction(action) {
+      return action in ['เข้าสู่ระบบ', 'ออกจากระบบ', 'สร้างใบรายการ']
+        || (action in ['แก้ไขใบรายการ', 'อนุมัติใบรายการ'] && hasRole(['admin', 'center']))
+        || (action == 'ปิดงาน' && hasRole(['admin', 'unit']))
+        || (action in ['ลบใบรายการ', 'จัดการสมาชิก'] && isAdmin());
+    }
+  }
+}

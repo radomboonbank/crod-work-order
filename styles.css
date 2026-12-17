@@ -146,10 +146,6 @@ tr.st-3 td:first-child{border-left-color:var(--mint-deep)}
 .badge.role-admin{background:#F1EDFF;color:var(--violet-deep)}
 .badge.role-center{background:#FFEDD5;color:var(--peach-deep)}
 .badge.role-unit{background:#E3F4FB;color:#3D8FBF}
-.pw-cell{display:flex;align-items:center;gap:8px;font-family:monospace;font-size:13px}
-.pw-cell .pw-val{min-width:70px;letter-spacing:1px}
-.pw-eye{background:#F1EDFF;color:var(--violet-deep);border-radius:8px;padding:3px 8px;font-size:12px}
-.pw-eye:hover{filter:brightness(.96)}
 .row-actions{display:flex;gap:6px;flex-wrap:wrap}
 .icon-btn{border-radius:10px;padding:6px 11px;font-size:12px;font-weight:700;background:#EFEAFF;color:var(--violet-deep)}
 .icon-btn:hover{filter:brightness(.96)}
