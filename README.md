@@ -31,3 +31,9 @@ node --check app.js
 node --check firebase-config.js
 python -m http.server 8091
 ```
+
+## การตั้งค่าจากระบบเดิม
+
+การแจ้งเตือน Telegram ยังปิดอยู่ หากเคยเผยแพร่ Bot Token ให้เพิกถอนผ่าน BotFather และหากเปิดใช้งานใหม่ ให้เก็บ Token ไว้ใน backend ที่ตรวจ Firebase identity
+
+ผู้ขอทำงานกรอกรหัสและข้อมูลได้ด้วยตนเอง ทะเบียนพนักงานอยู่นอก repository และรูปหน้าเข้าสู่ระบบอยู่ใน `assets`
